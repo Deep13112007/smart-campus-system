@@ -21,14 +21,7 @@ export function AttendanceDonutChart({ breakdown, percentage }) {
     <div className="flex flex-col sm:flex-row items-center gap-6">
       <div className="relative w-36 h-36 shrink-0">
         <svg viewBox="0 0 140 140" className="w-full h-full -rotate-90">
-          <circle
-            cx="70"
-            cy="70"
-            r={radius}
-            fill="none"
-            stroke="#f1f5f9"
-            strokeWidth="14"
-          />
+          <circle cx="70" cy="70" r={radius} fill="none" stroke="#f1f5f9" strokeWidth="14" />
           {total > 0 && (
             <>
               <circle
@@ -114,7 +107,7 @@ export function AttendanceTrendChart({ data = [] }) {
 
   return (
     <div className="space-y-3">
-      <div className="h-52 flex items-end gap-3 pt-6 pb-2 px-2">
+      <div className="h-52 flex items-end gap-2 sm:gap-3 pt-6 pb-2 px-2">
         {data.map((item, idx) => {
           const pct = Math.max(0, Math.min(100, Number(item.attendance_pct || 0)));
           const isHovered = hoveredIdx === idx;
@@ -127,7 +120,9 @@ export function AttendanceTrendChart({ data = [] }) {
             >
               {isHovered && (
                 <div className="absolute -top-2 z-10 whitespace-nowrap rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] text-white shadow-lg">
-                  <div className="font-semibold">{item.label}: {pct}%</div>
+                  <div className="font-semibold">
+                    {item.label}: {pct}%
+                  </div>
                   <div className="text-slate-300">
                     P: {item.present_count} · L: {item.late_count} · A: {item.absent_count}
                   </div>
@@ -166,33 +161,117 @@ export function DepartmentDistributionChart({ departments = [] }) {
     );
   }
 
-  const maxStudents = Math.max(...departments.map((d) => Number(d.student_count || 0)), 1);
+  const maxStudents = Math.max(
+    ...departments.map((d) => Math.max(Number(d.student_count || 0), Number(d.enrollment_count || 0))),
+    1
+  );
 
   return (
     <div className="space-y-4">
       {departments.map((dept) => {
         const students = Number(dept.student_count || 0);
+        const enrollments = Number(dept.enrollment_count || 0);
         const faculty = Number(dept.faculty_count || 0);
         const courses = Number(dept.course_count || 0);
-        const widthPct = Math.max((students / maxStudents) * 100, students > 0 ? 8 : 2);
+        const stuPct = Math.max((students / maxStudents) * 100, students > 0 ? 8 : 2);
+        const enrPct = Math.max((enrollments / maxStudents) * 100, enrollments > 0 ? 8 : 2);
 
         return (
           <div key={dept.dept_id} className="space-y-1.5">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-slate-800 truncate pr-2">{dept.dept_name}</span>
               <span className="text-slate-500 shrink-0 tabular-nums">
-                {students} students · {faculty} faculty · {courses} courses
+                {students} stu · {enrollments} enr · {faculty} fac · {courses} crs
               </span>
             </div>
-            <div className="h-2.5 w-full rounded-full bg-slate-100 overflow-hidden">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-indigo-600 to-violet-500 transition-all duration-500"
-                style={{ width: `${widthPct}%` }}
-              />
+            <div className="space-y-1">
+              <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden" title="Students">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-indigo-600 to-violet-500 transition-all duration-500"
+                  style={{ width: `${stuPct}%` }}
+                />
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden" title="Course Enrollments">
+                <div
+                  className="h-full rounded-full bg-emerald-500 transition-all duration-500"
+                  style={{ width: `${enrPct}%` }}
+                />
+              </div>
             </div>
           </div>
         );
       })}
+      <div className="flex items-center gap-4 pt-1 text-[11px] text-slate-500">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2 rounded-full bg-indigo-600" /> Students
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2 rounded-full bg-emerald-500" /> Course Enrollments
+        </span>
+      </div>
+    </div>
+  );
+}
+
+export function RoomUsageChart({ rooms = [] }) {
+  if (!rooms.length) {
+    return (
+      <div className="h-52 flex items-center justify-center text-sm text-slate-400">
+        No classrooms or labs configured.
+      </div>
+    );
+  }
+
+  const maxUsage = Math.max(...rooms.map((r) => Number(r.total_usage || 0)), 1);
+
+  return (
+    <div className="space-y-3.5">
+      {rooms.map((room) => {
+        const tt = Number(room.timetable_slots || 0);
+        const bk = Number(room.active_bookings || 0);
+        const total = tt + bk;
+        const ttPct = (tt / maxUsage) * 100;
+        const bkPct = (bk / maxUsage) * 100;
+
+        return (
+          <div key={room.room_id} className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="font-mono font-semibold text-slate-800">{room.room_code}</span>
+                <span className="text-slate-500 truncate">{room.room_name}</span>
+              </div>
+              <span className="text-slate-500 shrink-0 tabular-nums">
+                {tt} classes · {bk} bookings
+              </span>
+            </div>
+            <div className="h-2.5 w-full rounded-full bg-slate-100 overflow-hidden flex">
+              {tt > 0 && (
+                <div
+                  className="h-full bg-indigo-500 transition-all duration-500"
+                  style={{ width: `${Math.max(ttPct, 5)}%` }}
+                  title={`Timetable Classes: ${tt}`}
+                />
+              )}
+              {bk > 0 && (
+                <div
+                  className="h-full bg-amber-500 transition-all duration-500"
+                  style={{ width: `${Math.max(bkPct, 5)}%` }}
+                  title={`Room Bookings: ${bk}`}
+                />
+              )}
+              {total === 0 && <div className="h-full bg-slate-200 w-[2%]" />}
+            </div>
+          </div>
+        );
+      })}
+      <div className="flex items-center gap-4 pt-1 text-[11px] text-slate-500">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2 rounded-full bg-indigo-500" /> Scheduled Classes
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2 rounded-full bg-amber-500" /> Event Bookings
+        </span>
+      </div>
     </div>
   );
 }

@@ -1,14 +1,19 @@
 {
-  "name": "smart-campus-dbms",
-  "version": "1.0.0",
-  "description": "Smart Campus Database Management System (React + Tailwind CSS + Node.js/Express + Oracle Database)",
+  "name": "smart-campus-management-system",
+  "version": "2.0.0",
+  "description": "Production Smart Campus Management System (React + Vite + Tailwind + Express + PostgreSQL)",
   "private": true,
   "scripts": {
     "install:all": "npm --prefix backend install && npm --prefix frontend install",
+    "migrate": "npm --prefix backend run migrate",
+    "seed": "npm --prefix backend run seed",
     "init-db": "npm --prefix backend run init-db",
     "dev:backend": "npm --prefix backend run dev",
     "dev:frontend": "npm --prefix frontend run dev",
+    "start": "npm --prefix backend start",
     "start:backend": "npm --prefix backend start",
-    "build:frontend": "npm --prefix frontend run build"
+    "build": "npm --prefix backend install && npm --prefix frontend install && npm --prefix frontend run build",
+    "build:frontend": "npm --prefix frontend run build",
+    "test": "npm --prefix backend test"
   }
 }

@@ -6,28 +6,51 @@ import {
   Building2,
   BookOpen,
   ScanLine,
+  CalendarClock,
+  Megaphone,
+  Library,
   TerminalSquare,
   Database,
   RefreshCw,
+  LogOut,
   Menu,
   X,
 } from 'lucide-react';
 
-const NAV_ITEMS = [
-  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, badge: 'Overview' },
-  { id: 'students', label: 'Students', icon: GraduationCap },
-  { id: 'faculty', label: 'Faculty', icon: Users },
-  { id: 'departments', label: 'Departments', icon: Building2 },
-  { id: 'courses', label: 'Courses & Enrollments', icon: BookOpen },
-  { id: 'attendance', label: 'RFID / QR Attendance', icon: ScanLine, badge: 'Live' },
-  { id: 'dbms', label: 'DBMS & SQL Runner', icon: TerminalSquare, badge: 'Joins' },
+const ALL_NAV_ITEMS = [
+  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, roles: ['admin', 'teacher', 'student'] },
+  { id: 'students', label: 'Students', icon: GraduationCap, roles: ['admin', 'teacher'] },
+  { id: 'faculty', label: 'Teachers', icon: Users, roles: ['admin', 'teacher', 'student'] },
+  { id: 'departments', label: 'Departments', icon: Building2, roles: ['admin', 'teacher', 'student'] },
+  { id: 'courses', label: 'Courses & Grades', icon: BookOpen, roles: ['admin', 'teacher', 'student'] },
+  { id: 'attendance', label: 'Attendance', icon: ScanLine, badge: 'Live', roles: ['admin', 'teacher', 'student'] },
+  { id: 'rooms', label: 'Timetable & Rooms', icon: CalendarClock, roles: ['admin', 'teacher', 'student'] },
+  { id: 'notices', label: 'Notices', icon: Megaphone, roles: ['admin', 'teacher', 'student'] },
+  { id: 'library', label: 'Library & Resources', icon: Library, roles: ['admin', 'teacher', 'student'] },
+  { id: 'dbms', label: 'SQL Runner', icon: TerminalSquare, badge: 'Admin', roles: ['admin'] },
 ];
 
-export default function Layout({ activeTab, onTabChange, health, onRefresh, refreshing, children }) {
+const ROLE_BADGE = {
+  admin: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30',
+  teacher: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
+  student: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
+};
+
+export default function Layout({
+  user,
+  activeTab,
+  onTabChange,
+  onLogout,
+  health,
+  onRefresh,
+  refreshing,
+  children,
+}) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const dbConnected = Boolean(health?.database?.connected);
 
-  const activeNav = NAV_ITEMS.find((item) => item.id === activeTab) || NAV_ITEMS[0];
+  const visibleItems = ALL_NAV_ITEMS.filter((item) => item.roles.includes(user?.role));
+  const activeNav = visibleItems.find((item) => item.id === activeTab) || visibleItems[0];
 
   const handleSelect = (id) => {
     onTabChange(id);
@@ -36,7 +59,6 @@ export default function Layout({ activeTab, onTabChange, health, onRefresh, refr
 
   return (
     <div className="min-h-screen flex bg-slate-50">
-      {/* Mobile overlay */}
       {mobileOpen && (
         <div
           className="fixed inset-0 z-30 bg-slate-900/40 lg:hidden"
@@ -44,9 +66,8 @@ export default function Layout({ activeTab, onTabChange, health, onRefresh, refr
         />
       )}
 
-      {/* Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-68 bg-slate-950 text-slate-100 flex flex-col transition-transform duration-200 lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 bg-slate-950 text-slate-100 flex flex-col transition-transform duration-200 lg:static lg:translate-x-0 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
         style={{ width: '17rem' }}
@@ -58,12 +79,13 @@ export default function Layout({ activeTab, onTabChange, health, onRefresh, refr
             </div>
             <div>
               <h1 className="text-sm font-bold tracking-tight text-white">SmartCampus</h1>
-              <p className="text-[11px] text-slate-400 font-medium">Oracle DBMS Suite</p>
+              <p className="text-[11px] text-slate-400 font-medium">Campus OS · PostgreSQL</p>
             </div>
           </div>
           <button
             onClick={() => setMobileOpen(false)}
             className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+            aria-label="Close navigation"
           >
             <X className="w-4 h-4" />
           </button>
@@ -73,7 +95,7 @@ export default function Layout({ activeTab, onTabChange, health, onRefresh, refr
           <p className="px-3 pb-2 text-[10px] font-semibold uppercase tracking-widest text-slate-500">
             Campus Modules
           </p>
-          {NAV_ITEMS.map((item) => {
+          {visibleItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (
@@ -93,9 +115,7 @@ export default function Layout({ activeTab, onTabChange, health, onRefresh, refr
                 {item.badge && (
                   <span
                     className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                      active
-                        ? 'bg-white/20 text-white'
-                        : 'bg-slate-800 text-slate-400'
+                      active ? 'bg-white/20 text-white' : 'bg-slate-800 text-slate-400'
                     }`}
                   >
                     {item.badge}
@@ -106,11 +126,24 @@ export default function Layout({ activeTab, onTabChange, health, onRefresh, refr
           })}
         </nav>
 
-        <div className="p-4 m-3 rounded-xl bg-slate-900/90 border border-slate-800 text-xs space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-slate-400 font-medium">Oracle Pool</span>
+        <div className="p-3 m-3 rounded-xl bg-slate-900/90 border border-slate-800 text-xs space-y-3">
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-white truncate">{user?.full_name}</span>
+              <span
+                className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded-full border ${
+                  ROLE_BADGE[user?.role] || ROLE_BADGE.student
+                }`}
+              >
+                {user?.role}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-400 truncate">{user?.email}</p>
+          </div>
+
+          <div className="pt-2 border-t border-slate-800 flex items-center justify-between">
             <span
-              className={`inline-flex items-center gap-1.5 font-semibold ${
+              className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
                 dbConnected ? 'text-emerald-400' : 'text-amber-400'
               }`}
             >
@@ -119,38 +152,39 @@ export default function Layout({ activeTab, onTabChange, health, onRefresh, refr
                   dbConnected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
                 }`}
               />
-              {dbConnected ? 'Connected' : 'Disconnected'}
+              {dbConnected ? 'PostgreSQL Online' : 'DB Offline'}
             </span>
+            <button
+              onClick={onLogout}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-400 hover:text-rose-300"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Sign Out
+            </button>
           </div>
-          <p className="text-[11px] font-mono text-slate-400 truncate">
-            {health?.database?.connectString || 'localhost:1521/XEPDB1'}
-          </p>
-          <p className="text-[11px] text-slate-500">
-            Driver: <span className="text-slate-300">oracledb ({health?.database?.mode || 'Thin'})</span>
-          </p>
         </div>
       </aside>
 
-      {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
         <header className="sticky top-0 z-20 bg-white/85 backdrop-blur-md border-b border-slate-200 px-4 sm:px-8 py-3.5 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               onClick={() => setMobileOpen(true)}
-              className="lg:hidden p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
+              className="lg:hidden p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 shrink-0"
               aria-label="Open menu"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div>
-              <h2 className="text-lg font-bold text-slate-900">{activeNav.label}</h2>
+            <div className="min-w-0">
+              <h2 className="text-lg font-bold text-slate-900 truncate">{activeNav?.label}</h2>
               <p className="text-xs text-slate-500 hidden sm:block">
-                Smart Campus Database Management System · Oracle Relational Backend
+                Smart Campus Management System · Role:{' '}
+                <span className="capitalize font-semibold text-slate-700">{user?.role}</span>
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 shrink-0">
             <div
               className={`hidden md:inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border ${
                 dbConnected
@@ -161,9 +195,7 @@ export default function Layout({ activeTab, onTabChange, health, onRefresh, refr
               <span
                 className={`w-2 h-2 rounded-full ${dbConnected ? 'bg-emerald-500' : 'bg-amber-500'}`}
               />
-              {dbConnected
-                ? `Oracle ${health?.database?.details?.current_user || 'DB'} Online`
-                : 'Oracle Setup Needed'}
+              {dbConnected ? 'PostgreSQL Live' : 'DB Connecting'}
             </div>
             <button
               onClick={onRefresh}
@@ -171,7 +203,7 @@ export default function Layout({ activeTab, onTabChange, health, onRefresh, refr
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 transition-colors shadow-sm"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-              Refresh
+              <span className="hidden sm:inline">Refresh</span>
             </button>
           </div>
         </header>

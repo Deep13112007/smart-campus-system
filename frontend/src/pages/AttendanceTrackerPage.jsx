@@ -1,159 +1,138 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import {
-  ScanLine,
-  Radio,
-  QrCode,
-  CheckCircle2,
-  Clock,
-  XCircle,
-  ClipboardCheck,
-  BarChart3,
-  Trash2,
-  Filter,
-} from 'lucide-react';
+import { ScanLine, CheckCircle2, Search, Trash2, AlertTriangle } from 'lucide-react';
 import { api } from '../api/client';
+import Pagination from '../components/Pagination';
 
-function getTodayIso() {
-  const now = new Date();
-  const yyyy = now.getFullYear();
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const dd = String(now.getDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
+function todayStr() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-const STATUS_STYLES = {
-  Present: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  Late: 'bg-amber-50 text-amber-700 border-amber-200',
-  Absent: 'bg-rose-50 text-rose-700 border-rose-200',
-};
-
-export default function AttendanceTrackerPage({ refreshSignal, notify }) {
-  const [mode, setMode] = useState('scanner'); // scanner | rollcall | reports
+export default function AttendanceTrackerPage({ user, refreshSignal, notify }) {
+  const canMark = user?.role === 'admin' || user?.role === 'teacher';
+  const [subTab, setSubTab] = useState(canMark ? 'scan' : 'logs');
 
   const [courses, setCourses] = useState([]);
+  const [departments, setDepartments] = useState([]);
   const [students, setStudents] = useState([]);
 
   // Scanner state
   const [scanCourseId, setScanCourseId] = useState('');
-  const [scanDate, setScanDate] = useState(getTodayIso());
+  const [scanDate, setScanDate] = useState(todayStr());
   const [scanStatus, setScanStatus] = useState('Present');
-  const [scanInput, setScanInput] = useState('');
-  const [scanMethod, setScanMethod] = useState('RFID');
+  const [identifier, setIdentifier] = useState('');
   const [scanning, setScanning] = useState(false);
-  const [lastScanResult, setLastScanResult] = useState(null);
 
-  // Roll-call state
-  const [rollCourseId, setRollCourseId] = useState('');
-  const [rollDate, setRollDate] = useState(getTodayIso());
-  const [rollEnrollments, setRollEnrollments] = useState([]);
-  const [rollStatuses, setRollStatuses] = useState({});
-  const [savingRoll, setSavingRoll] = useState(false);
+  // Bulk Roll Call
+  const [bulkCourseId, setBulkCourseId] = useState('');
+  const [bulkDate, setBulkDate] = useState(todayStr());
+  const [bulkMap, setBulkMap] = useState({});
+  const [savingBulk, setSavingBulk] = useState(false);
 
-  // Reports state
-  const [reportView, setReportView] = useState('summary'); // summary | logs
-  const [filterStudentId, setFilterStudentId] = useState('');
-  const [filterCourseId, setFilterCourseId] = useState('');
-  const [filterDate, setFilterDate] = useState('');
+  // Logs & Reports
+  const [logs, setLogs] = useState([]);
+  const [logsPage, setLogsPage] = useState(1);
+  const [logsPagination, setLogsPagination] = useState(null);
+
+  const [reports, setReports] = useState([]);
+  const [reportPage, setReportPage] = useState(1);
+  const [reportPagination, setReportPagination] = useState(null);
+
+  const [search, setSearch] = useState('');
+  const [filterCourse, setFilterCourse] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
-  const [studentReports, setStudentReports] = useState([]);
-  const [attendanceLogs, setAttendanceLogs] = useState([]);
-  const [loadingReports, setLoadingReports] = useState(false);
+  const [filterDept, setFilterDept] = useState('');
+  const [lowOnly, setLowOnly] = useState(false);
+  const [loading, setLoading] = useState(false);
 
-  const loadBase = useCallback(async () => {
-    try {
-      const [courseList, studentList] = await Promise.all([api.getCourses(), api.getStudents()]);
-      setCourses(courseList);
-      setStudents(studentList);
-      if (courseList.length > 0) {
-        setScanCourseId((prev) => prev || String(courseList[0].course_id));
-        setRollCourseId((prev) => prev || String(courseList[0].course_id));
-      }
-    } catch (err) {
-      notify(err.message, 'error');
-    }
-  }, [notify]);
+  useEffect(() => {
+    const reqs = [api.getCourses({ limit: 100 }), api.getDepartments({ limit: 100 })];
+    if (canMark) reqs.push(api.getStudents({ limit: 100 }));
+    Promise.all(reqs)
+      .then((res) => {
+        const cList = res[0].items || [];
+        setCourses(cList);
+        setDepartments(res[1].items || []);
+        if (cList[0]) {
+          setScanCourseId(String(cList[0].course_id));
+          setBulkCourseId(String(cList[0].course_id));
+        }
+        if (res[2]) {
+          const sList = res[2].items || [];
+          setStudents(sList);
+          const initMap = {};
+          sList.forEach((s) => {
+            initMap[s.student_id] = 'Present';
+          });
+          setBulkMap(initMap);
+        }
+      })
+      .catch((err) => notify(err.message, 'error'));
+  }, [canMark, notify, refreshSignal]);
 
-  const loadReports = useCallback(async () => {
-    setLoadingReports(true);
-    try {
-      const [summaryRows, logRows] = await Promise.all([
-        api.getAttendanceReport({
-          student_id: filterStudentId,
-          course_id: filterCourseId,
-        }),
-        api.getAttendance({
-          student_id: filterStudentId,
-          course_id: filterCourseId,
-          date: filterDate,
+  const loadTabList = useCallback(async () => {
+    if (subTab === 'logs') {
+      setLoading(true);
+      try {
+        const res = await api.getAttendance({
+          search,
+          course_id: filterCourse,
           status: filterStatus,
-        }),
-      ]);
-      setStudentReports(summaryRows);
-      setAttendanceLogs(logRows);
-    } catch (err) {
-      notify(err.message, 'error');
-    } finally {
-      setLoadingReports(false);
+          page: logsPage,
+          limit: 10,
+        });
+        setLogs(res.items || []);
+        setLogsPagination(res.pagination || null);
+      } catch (err) {
+        notify(err.message, 'error');
+      } finally {
+        setLoading(false);
+      }
+    } else if (subTab === 'report') {
+      setLoading(true);
+      try {
+        const res = await api.getAttendanceReport({
+          search,
+          course_id: filterCourse,
+          dept_id: filterDept,
+          low_only: lowOnly ? 'true' : '',
+          page: reportPage,
+          limit: 10,
+        });
+        setReports(res.items || []);
+        setReportPagination(res.pagination || null);
+      } catch (err) {
+        notify(err.message, 'error');
+      } finally {
+        setLoading(false);
+      }
     }
-  }, [filterStudentId, filterCourseId, filterDate, filterStatus, notify]);
-
-  const loadRollCall = useCallback(async () => {
-    if (!rollCourseId) return;
-    try {
-      const [enrolls, existingLogs] = await Promise.all([
-        api.getEnrollments({ course_id: rollCourseId }),
-        api.getAttendance({ course_id: rollCourseId, date: rollDate }),
-      ]);
-      setRollEnrollments(enrolls);
-      const map = {};
-      enrolls.forEach((en) => {
-        const match = existingLogs.find((l) => l.student_id === en.student_id);
-        map[en.student_id] = match ? match.status : 'Present';
-      });
-      setRollStatuses(map);
-    } catch (err) {
-      notify(err.message, 'error');
-    }
-  }, [rollCourseId, rollDate, notify]);
+  }, [subTab, search, filterCourse, filterStatus, filterDept, lowOnly, logsPage, reportPage, notify]);
 
   useEffect(() => {
-    loadBase();
-  }, [loadBase, refreshSignal]);
+    const t = setTimeout(loadTabList, 160);
+    return () => clearTimeout(t);
+  }, [loadTabList, refreshSignal]);
 
-  useEffect(() => {
-    loadReports();
-  }, [loadReports, refreshSignal]);
-
-  useEffect(() => {
-    if (mode === 'rollcall') {
-      loadRollCall();
-    }
-  }, [mode, loadRollCall]);
-
-  const triggerScan = async (identifierOverride) => {
-    const code = (identifierOverride ?? scanInput).trim();
-    if (!code) {
-      notify('Enter or tap an RFID UID or Enrollment No.', 'error');
-      return;
-    }
-    if (!scanCourseId) {
-      notify('Select a subject first.', 'error');
+  const handleScanSubmit = async (e, quickIdentifier = null) => {
+    if (e) e.preventDefault();
+    const idValue = quickIdentifier || identifier;
+    if (!scanCourseId || !idValue.trim()) {
+      notify('Select a course and enter RFID UID or Enrollment No.', 'error');
       return;
     }
     setScanning(true);
     try {
       const res = await api.scanAttendance({
-        identifier: code,
+        identifier: idValue.trim(),
         course_id: Number(scanCourseId),
         attendance_date: scanDate,
         status: scanStatus,
       });
-      setLastScanResult(res);
-      if (!identifierOverride) setScanInput('');
       notify(
-        `${res.record.student_name} marked ${res.record.status} (${res.action}) for ${res.record.course_code}`
+        `${res.record.student_name} marked ${res.record.status} (${res.action}).`
       );
-      loadReports();
+      if (!quickIdentifier) setIdentifier('');
     } catch (err) {
       notify(err.message, 'error');
     } finally {
@@ -162,291 +141,105 @@ export default function AttendanceTrackerPage({ refreshSignal, notify }) {
   };
 
   const handleBulkSave = async () => {
-    if (!rollCourseId || rollEnrollments.length === 0) return;
-    setSavingRoll(true);
+    if (!bulkCourseId || students.length === 0) {
+      notify('Select a course and ensure students exist.', 'error');
+      return;
+    }
+    setSavingBulk(true);
     try {
-      const records = rollEnrollments.map((en) => ({
-        student_id: en.student_id,
-        status: rollStatuses[en.student_id] || 'Present',
+      const records = students.map((s) => ({
+        student_id: s.student_id,
+        status: bulkMap[s.student_id] || 'Present',
       }));
       const res = await api.bulkAttendance({
-        course_id: Number(rollCourseId),
-        attendance_date: rollDate,
+        course_id: Number(bulkCourseId),
+        attendance_date: bulkDate,
         records,
       });
       notify(`Saved ${res.total} records (${res.inserted} new, ${res.updated} updated).`);
-      loadReports();
     } catch (err) {
       notify(err.message, 'error');
     } finally {
-      setSavingRoll(false);
+      setSavingBulk(false);
     }
   };
 
   const handleDeleteLog = async (id) => {
     try {
       await api.deleteAttendance(id);
-      notify('Attendance log deleted.');
-      loadReports();
+      notify('Attendance record deleted.');
+      loadTabList();
     } catch (err) {
       notify(err.message, 'error');
     }
   };
 
   return (
-    <div className="space-y-6">
-      {/* Mode Switcher */}
-      <div className="inline-flex flex-wrap rounded-xl bg-slate-200/70 p-1 gap-1">
+    <div className="space-y-5">
+      {/* Sub-navigation */}
+      <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap gap-2">
+        {canMark && (
+          <>
+            <button
+              onClick={() => setSubTab('scan')}
+              className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors ${
+                subTab === 'scan' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              RFID / QR Scan
+            </button>
+            <button
+              onClick={() => setSubTab('bulk')}
+              className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors ${
+                subTab === 'bulk' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              Bulk Roll-Call
+            </button>
+          </>
+        )}
         <button
-          onClick={() => setMode('scanner')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-            mode === 'scanner'
-              ? 'bg-white text-slate-900 shadow-sm'
-              : 'text-slate-600 hover:text-slate-900'
+          onClick={() => setSubTab('logs')}
+          className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors ${
+            subTab === 'logs' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
           }`}
         >
-          <ScanLine className="w-4 h-4" />
-          RFID / QR Scanner Simulator
+          Attendance Logs
         </button>
         <button
-          onClick={() => setMode('rollcall')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-            mode === 'rollcall'
-              ? 'bg-white text-slate-900 shadow-sm'
-              : 'text-slate-600 hover:text-slate-900'
+          onClick={() => setSubTab('report')}
+          className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors ${
+            subTab === 'report' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
           }`}
         >
-          <ClipboardCheck className="w-4 h-4" />
-          Subject & Date Roll-Call
-        </button>
-        <button
-          onClick={() => setMode('reports')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-            mode === 'reports'
-              ? 'bg-white text-slate-900 shadow-sm'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <BarChart3 className="w-4 h-4" />
-          Student Attendance Reports
+          Percentage Reports
         </button>
       </div>
 
-      {/* MODE 1: RFID / QR SCANNER SIMULATOR */}
-      {mode === 'scanner' && (
-        <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
-          {/* Scanner Terminal */}
-          <div className="lg:col-span-3 space-y-5">
-            <div className="rounded-2xl bg-white border border-slate-200/90 p-6 shadow-sm space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-md shadow-indigo-500/20">
-                    {scanMethod === 'RFID' ? (
-                      <Radio className="w-5 h-5" />
-                    ) : (
-                      <QrCode className="w-5 h-5" />
-                    )}
-                  </div>
-                  <div>
-                    <h3 className="text-base font-bold text-slate-900">
-                      Smart {scanMethod} Terminal
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Logs timestamped attendance directly into Oracle table{' '}
-                      <code className="font-mono text-indigo-600">SMART_ATTENDANCE</code>
-                    </p>
-                  </div>
-                </div>
-
-                <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-50">
-                  <button
-                    type="button"
-                    onClick={() => setScanMethod('RFID')}
-                    className={`px-3 py-1 text-xs font-semibold rounded-md ${
-                      scanMethod === 'RFID' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-600'
-                    }`}
-                  >
-                    RFID Mode
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setScanMethod('QR')}
-                    className={`px-3 py-1 text-xs font-semibold rounded-md ${
-                      scanMethod === 'QR' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-600'
-                    }`}
-                  >
-                    QR Mode
-                  </button>
-                </div>
+      {/* RFID / QR Scanner */}
+      {subTab === 'scan' && canMark && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <form
+            onSubmit={handleScanSubmit}
+            className="rounded-2xl bg-white border border-slate-200 p-6 shadow-sm space-y-4"
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+                <ScanLine className="w-5 h-5" />
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Active Subject / Course
-                  </label>
-                  <select
-                    value={scanCourseId}
-                    onChange={(e) => setScanCourseId(e.target.value)}
-                    className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-                  >
-                    {courses.map((c) => (
-                      <option key={c.course_id} value={c.course_id}>
-                        {c.course_code} — {c.course_name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Attendance Date
-                  </label>
-                  <input
-                    type="date"
-                    value={scanDate}
-                    onChange={(e) => setScanDate(e.target.value)}
-                    className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-                  />
-                </div>
-              </div>
-
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Mark Status
-                </label>
-                <div className="grid grid-cols-3 gap-2.5">
-                  {['Present', 'Late', 'Absent'].map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => setScanStatus(st)}
-                      className={`py-2 px-3 rounded-xl border text-xs font-semibold transition-all ${
-                        scanStatus === st
-                          ? st === 'Present'
-                            ? 'bg-emerald-600 border-emerald-600 text-white shadow-sm'
-                            : st === 'Late'
-                            ? 'bg-amber-500 border-amber-500 text-white shadow-sm'
-                            : 'bg-rose-600 border-rose-600 text-white shadow-sm'
-                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      {st}
-                    </button>
-                  ))}
-                </div>
+                <h3 className="text-base font-bold text-slate-900">Smart RFID / QR Terminal</h3>
+                <p className="text-xs text-slate-500">Scan card UID or type enrollment number</p>
               </div>
-
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  triggerScan();
-                }}
-                className="flex gap-2.5"
-              >
-                <input
-                  type="text"
-                  value={scanInput}
-                  onChange={(e) => setScanInput(e.target.value)}
-                  placeholder={
-                    scanMethod === 'RFID'
-                      ? 'Scan or type RFID UID (e.g. RFID-A1001)'
-                      : 'Scan or type Enrollment No (e.g. SC2026CSE001)'
-                  }
-                  className="flex-1 px-4 py-3 text-sm font-mono rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500"
-                />
-                <button
-                  type="submit"
-                  disabled={scanning}
-                  className="px-6 py-3 rounded-xl bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50 shadow-sm"
-                >
-                  {scanning ? 'Scanning...' : 'Log Scan'}
-                </button>
-              </form>
-
-              {lastScanResult && (
-                <div className="rounded-2xl bg-slate-900 text-white p-4 flex flex-wrap items-center justify-between gap-4">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
-                      <CheckCircle2 className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-sm">
-                          {lastScanResult.record.student_name}
-                        </span>
-                        <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-white/10 text-indigo-200">
-                          {lastScanResult.record.enrollment_no}
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-300 mt-0.5">
-                        {lastScanResult.record.course_code} · {lastScanResult.record.attendance_date}{' '}
-                        · Scan Time: {lastScanResult.record.scan_time}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {!lastScanResult.enrolled && (
-                      <span className="text-[11px] px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 font-medium">
-                        Not Enrolled in Subject
-                      </span>
-                    )}
-                    <span className="text-xs font-bold px-3 py-1 rounded-full bg-emerald-500 text-white">
-                      {lastScanResult.record.status} ({lastScanResult.action})
-                    </span>
-                  </div>
-                </div>
-              )}
             </div>
-          </div>
 
-          {/* Quick-Tap RFID Cards */}
-          <div className="lg:col-span-2 rounded-2xl bg-white border border-slate-200/90 p-5 shadow-sm flex flex-col">
-            <div className="mb-3">
-              <h3 className="text-sm font-bold text-slate-900">Quick-Tap Student Smart Cards</h3>
-              <p className="text-xs text-slate-500">
-                Click any student badge to simulate an instant {scanMethod} tap
-              </p>
-            </div>
-            <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
-              {students.map((s) => (
-                <button
-                  key={s.student_id}
-                  type="button"
-                  disabled={scanning}
-                  onClick={() =>
-                    triggerScan(scanMethod === 'RFID' && s.rfid_uid ? s.rfid_uid : s.enrollment_no)
-                  }
-                  className="w-full text-left rounded-xl border border-slate-200 p-3 hover:border-indigo-400 hover:bg-indigo-50/40 transition-all flex items-center justify-between gap-3 group"
-                >
-                  <div className="min-w-0">
-                    <div className="font-semibold text-sm text-slate-900 truncate">
-                      {s.full_name}
-                    </div>
-                    <div className="text-xs font-mono text-slate-500 truncate">
-                      {scanMethod === 'RFID' ? s.rfid_uid || s.enrollment_no : s.enrollment_no}
-                    </div>
-                  </div>
-                  <span className="shrink-0 text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 group-hover:bg-indigo-600 group-hover:text-white transition-colors">
-                    Tap {scanMethod}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* MODE 2: SUBJECT & DATE ROLL CALL */}
-      {mode === 'rollcall' && (
-        <div className="rounded-2xl bg-white border border-slate-200/90 shadow-sm overflow-hidden">
-          <div className="p-5 border-b border-slate-100 flex flex-wrap items-end justify-between gap-4">
-            <div className="flex flex-wrap items-end gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Course</label>
                 <select
-                  value={rollCourseId}
-                  onChange={(e) => setRollCourseId(e.target.value)}
-                  className="px-3.5 py-2 text-sm rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                  value={scanCourseId}
+                  onChange={(e) => setScanCourseId(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
                 >
                   {courses.map((c) => (
                     <option key={c.course_id} value={c.course_id}>
@@ -459,308 +252,351 @@ export default function AttendanceTrackerPage({ refreshSignal, notify }) {
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Date</label>
                 <input
                   type="date"
-                  value={rollDate}
-                  onChange={(e) => setRollDate(e.target.value)}
-                  className="px-3.5 py-2 text-sm rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                  value={scanDate}
+                  onChange={(e) => setScanDate(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
                 />
               </div>
             </div>
-            <button
-              onClick={handleBulkSave}
-              disabled={savingRoll || rollEnrollments.length === 0}
-              className="px-5 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50"
-            >
-              {savingRoll ? 'Saving to Oracle...' : 'Save Roll-Call'}
-            </button>
-          </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-500 border-b border-slate-200/70">
-                <tr>
-                  <th className="px-6 py-3.5 font-semibold">Enrollment No</th>
-                  <th className="px-6 py-3.5 font-semibold">Student Name</th>
-                  <th className="px-6 py-3.5 font-semibold">Department</th>
-                  <th className="px-6 py-3.5 font-semibold text-right">Attendance Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {rollEnrollments.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="px-6 py-10 text-center text-slate-400">
-                      No students are enrolled in this course yet. Enroll students in the Courses & Enrollments tab.
-                    </td>
-                  </tr>
-                ) : (
-                  rollEnrollments.map((en) => {
-                    const current = rollStatuses[en.student_id] || 'Present';
-                    return (
-                      <tr key={en.enrollment_id} className="hover:bg-slate-50/70">
-                        <td className="px-6 py-3.5 font-mono text-xs font-semibold text-indigo-600">
-                          {en.enrollment_no}
-                        </td>
-                        <td className="px-6 py-3.5 font-semibold text-slate-900">
-                          {en.student_name}
-                        </td>
-                        <td className="px-6 py-3.5 text-slate-600">{en.student_dept || '—'}</td>
-                        <td className="px-6 py-3.5">
-                          <div className="flex justify-end gap-2">
-                            {[
-                              { val: 'Present', icon: CheckCircle2 },
-                              { val: 'Late', icon: Clock },
-                              { val: 'Absent', icon: XCircle },
-                            ].map(({ val, icon: Icon }) => (
-                              <button
-                                key={val}
-                                type="button"
-                                onClick={() =>
-                                  setRollStatuses((prev) => ({ ...prev, [en.student_id]: val }))
-                                }
-                                className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
-                                  current === val
-                                    ? val === 'Present'
-                                      ? 'bg-emerald-600 border-emerald-600 text-white'
-                                      : val === 'Late'
-                                      ? 'bg-amber-500 border-amber-500 text-white'
-                                      : 'bg-rose-600 border-rose-600 text-white'
-                                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                                }`}
-                              >
-                                <Icon className="w-3.5 h-3.5" />
-                                {val}
-                              </button>
-                            ))}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  RFID UID or Enrollment No
+                </label>
+                <input
+                  type="text"
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                  placeholder="RFID-1001 or CS2024001"
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Status</label>
+                <select
+                  value={scanStatus}
+                  onChange={(e) => setScanStatus(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                >
+                  <option value="Present">Present</option>
+                  <option value="Late">Late</option>
+                  <option value="Absent">Absent</option>
+                </select>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={scanning}
+              className="w-full rounded-xl bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              {scanning ? 'Recording...' : 'Record Attendance Scan'}
+            </button>
+          </form>
+
+          <div className="rounded-2xl bg-white border border-slate-200 p-6 shadow-sm space-y-3">
+            <h3 className="text-base font-bold text-slate-900">One-Tap Student Smart Cards</h3>
+            <p className="text-xs text-slate-500">Click any student card below to simulate an instant RFID tap</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-72 overflow-y-auto pt-1">
+              {students.slice(0, 10).map((s) => (
+                <button
+                  key={s.student_id}
+                  type="button"
+                  disabled={scanning}
+                  onClick={() => handleScanSubmit(null, s.rfid_uid || s.enrollment_no)}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/50 p-3 text-left transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-slate-900 truncate">{s.full_name}</div>
+                    <div className="text-[11px] font-mono text-slate-500">
+                      {s.rfid_uid || s.enrollment_no}
+                    </div>
+                  </div>
+                  <CheckCircle2 className="w-4 h-4 text-indigo-500 shrink-0" />
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       )}
 
-      {/* MODE 3: REPORTS & LOGS */}
-      {mode === 'reports' && (
-        <div className="space-y-4">
-          <div className="rounded-2xl bg-white border border-slate-200/90 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500">
-                <Filter className="w-3.5 h-3.5" /> Filters:
-              </span>
+      {/* Bulk Roll Call */}
+      {subTab === 'bulk' && canMark && (
+        <div className="rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden">
+          <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-3">
               <select
-                value={filterStudentId}
-                onChange={(e) => setFilterStudentId(e.target.value)}
-                className="px-3 py-2 text-sm rounded-xl border border-slate-200 bg-white"
+                value={bulkCourseId}
+                onChange={(e) => setBulkCourseId(e.target.value)}
+                className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
               >
-                <option value="">All Students</option>
-                {students.map((s) => (
-                  <option key={s.student_id} value={s.student_id}>
-                    {s.enrollment_no} — {s.full_name}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={filterCourseId}
-                onChange={(e) => setFilterCourseId(e.target.value)}
-                className="px-3 py-2 text-sm rounded-xl border border-slate-200 bg-white"
-              >
-                <option value="">All Subjects</option>
                 {courses.map((c) => (
                   <option key={c.course_id} value={c.course_id}>
                     {c.course_code} — {c.course_name}
                   </option>
                 ))}
               </select>
-
-              {reportView === 'logs' && (
-                <>
-                  <input
-                    type="date"
-                    value={filterDate}
-                    onChange={(e) => setFilterDate(e.target.value)}
-                    className="px-3 py-2 text-sm rounded-xl border border-slate-200"
-                  />
-                  <select
-                    value={filterStatus}
-                    onChange={(e) => setFilterStatus(e.target.value)}
-                    className="px-3 py-2 text-sm rounded-xl border border-slate-200 bg-white"
-                  >
-                    <option value="">All Statuses</option>
-                    <option value="Present">Present</option>
-                    <option value="Late">Late</option>
-                    <option value="Absent">Absent</option>
-                  </select>
-                </>
-              )}
+              <input
+                type="date"
+                value={bulkDate}
+                onChange={(e) => setBulkDate(e.target.value)}
+                className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+              />
             </div>
-
-            <div className="inline-flex rounded-xl bg-slate-100 p-1">
-              <button
-                onClick={() => setReportView('summary')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
-                  reportView === 'summary' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-                }`}
-              >
-                Per-Student Summary
-              </button>
-              <button
-                onClick={() => setReportView('logs')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
-                  reportView === 'logs' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-                }`}
-              >
-                Detailed Scan Logs ({attendanceLogs.length})
-              </button>
-            </div>
+            <button
+              onClick={handleBulkSave}
+              disabled={savingBulk}
+              className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              {savingBulk ? 'Saving...' : 'Save Roll-Call'}
+            </button>
           </div>
-
-          <div className="rounded-2xl bg-white border border-slate-200/90 shadow-sm overflow-hidden">
-            <div className="overflow-x-auto">
-              {reportView === 'summary' ? (
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-500 border-b border-slate-200/70">
-                    <tr>
-                      <th className="px-5 py-3.5 font-semibold">Student</th>
-                      <th className="px-5 py-3.5 font-semibold">Department</th>
-                      <th className="px-5 py-3.5 font-semibold">Total</th>
-                      <th className="px-5 py-3.5 font-semibold">Present</th>
-                      <th className="px-5 py-3.5 font-semibold">Late</th>
-                      <th className="px-5 py-3.5 font-semibold">Absent</th>
-                      <th className="px-5 py-3.5 font-semibold">Attendance %</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {loadingReports ? (
-                      <tr>
-                        <td colSpan={7} className="px-6 py-10 text-center text-slate-400">
-                          Calculating attendance report...
-                        </td>
-                      </tr>
-                    ) : studentReports.length === 0 ? (
-                      <tr>
-                        <td colSpan={7} className="px-6 py-10 text-center text-slate-400">
-                          No students match the selected filter.
-                        </td>
-                      </tr>
-                    ) : (
-                      studentReports.map((r) => (
-                        <tr key={r.student_id} className="hover:bg-slate-50/70">
-                          <td className="px-5 py-3.5">
-                            <div className="font-semibold text-slate-900">{r.student_name}</div>
-                            <div className="text-xs font-mono text-slate-500">{r.enrollment_no}</div>
-                          </td>
-                          <td className="px-5 py-3.5 text-slate-600">{r.dept_name || '—'}</td>
-                          <td className="px-5 py-3.5 tabular-nums font-medium">{r.total_sessions}</td>
-                          <td className="px-5 py-3.5 tabular-nums text-emerald-700 font-semibold">
-                            {r.present_count}
-                          </td>
-                          <td className="px-5 py-3.5 tabular-nums text-amber-700 font-semibold">
-                            {r.late_count}
-                          </td>
-                          <td className="px-5 py-3.5 tabular-nums text-rose-700 font-semibold">
-                            {r.absent_count}
-                          </td>
-                          <td className="px-5 py-3.5">
-                            <div className="flex items-center gap-2.5">
-                              <div className="w-24 h-2 rounded-full bg-slate-100 overflow-hidden">
-                                <div
-                                  className={`h-full rounded-full ${
-                                    r.attendance_pct >= 75
-                                      ? 'bg-emerald-500'
-                                      : r.attendance_pct >= 50
-                                      ? 'bg-amber-500'
-                                      : 'bg-rose-500'
-                                  }`}
-                                  style={{ width: `${r.attendance_pct}%` }}
-                                />
-                              </div>
-                              <span
-                                className={`text-xs font-bold tabular-nums ${
-                                  r.attendance_pct >= 75 ? 'text-emerald-700' : 'text-rose-600'
-                                }`}
-                              >
-                                {r.attendance_pct}%
-                              </span>
-                            </div>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              ) : (
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-500 border-b border-slate-200/70">
-                    <tr>
-                      <th className="px-5 py-3.5 font-semibold">Date</th>
-                      <th className="px-5 py-3.5 font-semibold">Student</th>
-                      <th className="px-5 py-3.5 font-semibold">RFID UID</th>
-                      <th className="px-5 py-3.5 font-semibold">Course</th>
-                      <th className="px-5 py-3.5 font-semibold">Scan Time</th>
-                      <th className="px-5 py-3.5 font-semibold">Status</th>
-                      <th className="px-5 py-3.5 font-semibold text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {attendanceLogs.length === 0 ? (
-                      <tr>
-                        <td colSpan={7} className="px-6 py-10 text-center text-slate-400">
-                          No attendance logs found for these filters.
-                        </td>
-                      </tr>
-                    ) : (
-                      attendanceLogs.map((log) => (
-                        <tr key={log.attendance_id} className="hover:bg-slate-50/70">
-                          <td className="px-5 py-3.5 font-mono text-xs text-slate-700">
-                            {log.attendance_date}
-                          </td>
-                          <td className="px-5 py-3.5">
-                            <div className="font-semibold text-slate-900">{log.student_name}</div>
-                            <div className="text-xs font-mono text-slate-500">{log.enrollment_no}</div>
-                          </td>
-                          <td className="px-5 py-3.5 font-mono text-xs text-slate-600">
-                            {log.rfid_uid || '—'}
-                          </td>
-                          <td className="px-5 py-3.5">
-                            <span className="font-mono text-xs font-bold text-indigo-600 mr-1.5">
-                              {log.course_code}
-                            </span>
-                            <span className="text-slate-700">{log.course_name}</span>
-                          </td>
-                          <td className="px-5 py-3.5 font-mono text-xs text-slate-500">
-                            {log.scan_time}
-                          </td>
-                          <td className="px-5 py-3.5">
-                            <span
-                              className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
-                                STATUS_STYLES[log.status] || 'bg-slate-100 text-slate-700'
-                              }`}
-                            >
-                              {log.status}
-                            </span>
-                          </td>
-                          <td className="px-5 py-3.5 text-right">
-                            <button
-                              onClick={() => handleDeleteLog(log.attendance_id)}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
-                              title="Delete log"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              )}
-            </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="px-5 py-3 font-semibold">Enrollment</th>
+                  <th className="px-5 py-3 font-semibold">Student</th>
+                  <th className="px-5 py-3 font-semibold">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {students.map((s) => (
+                  <tr key={s.student_id}>
+                    <td className="px-5 py-3 font-mono text-xs text-indigo-700">{s.enrollment_no}</td>
+                    <td className="px-5 py-3 font-medium text-slate-900">{s.full_name}</td>
+                    <td className="px-5 py-3">
+                      <div className="inline-flex gap-1.5">
+                        {['Present', 'Late', 'Absent'].map((st) => (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={() => setBulkMap({ ...bulkMap, [s.student_id]: st })}
+                            className={`px-3 py-1 rounded-lg text-xs font-semibold border transition-colors ${
+                              bulkMap[s.student_id] === st
+                                ? st === 'Present'
+                                  ? 'bg-emerald-600 text-white border-emerald-600'
+                                  : st === 'Late'
+                                  ? 'bg-amber-500 text-white border-amber-500'
+                                  : 'bg-rose-600 text-white border-rose-600'
+                                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                            }`}
+                          >
+                            {st}
+                          </button>
+                        ))}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
+      )}
+
+      {/* Logs or Reports Filters */}
+      {(subTab === 'logs' || subTab === 'report') && (
+        <>
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row gap-3">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setLogsPage(1);
+                  setReportPage(1);
+                }}
+                placeholder="Search student name or enrollment no..."
+                className="w-full rounded-xl border border-slate-200 pl-10 pr-3.5 py-2 text-sm"
+              />
+            </div>
+
+            <select
+              value={filterCourse}
+              onChange={(e) => {
+                setFilterCourse(e.target.value);
+                setLogsPage(1);
+                setReportPage(1);
+              }}
+              className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+            >
+              <option value="">All Courses</option>
+              {courses.map((c) => (
+                <option key={c.course_id} value={c.course_id}>
+                  {c.course_code}
+                </option>
+              ))}
+            </select>
+
+            {subTab === 'logs' ? (
+              <select
+                value={filterStatus}
+                onChange={(e) => {
+                  setFilterStatus(e.target.value);
+                  setLogsPage(1);
+                }}
+                className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+              >
+                <option value="">All Statuses</option>
+                <option value="Present">Present</option>
+                <option value="Late">Late</option>
+                <option value="Absent">Absent</option>
+              </select>
+            ) : (
+              <>
+                <select
+                  value={filterDept}
+                  onChange={(e) => {
+                    setFilterDept(e.target.value);
+                    setReportPage(1);
+                  }}
+                  className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                >
+                  <option value="">All Departments</option>
+                  {departments.map((d) => (
+                    <option key={d.dept_id} value={d.dept_id}>
+                      {d.dept_name}
+                    </option>
+                  ))}
+                </select>
+                <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={lowOnly}
+                    onChange={(e) => {
+                      setLowOnly(e.target.checked);
+                      setReportPage(1);
+                    }}
+                  />
+                  &lt; 75% Alert Only
+                </label>
+              </>
+            )}
+          </div>
+
+          <div className="rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden">
+            {loading ? (
+              <div className="p-10 text-center text-sm text-slate-400">Loading...</div>
+            ) : subTab === 'logs' ? (
+              logs.length === 0 ? (
+                <div className="p-10 text-center text-sm text-slate-400">No attendance logs found.</div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                      <tr>
+                        <th className="px-5 py-3 font-semibold">Date</th>
+                        <th className="px-5 py-3 font-semibold">Student</th>
+                        <th className="px-5 py-3 font-semibold">Course</th>
+                        <th className="px-5 py-3 font-semibold">Status</th>
+                        {canMark && <th className="px-5 py-3 font-semibold text-right">Action</th>}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {logs.map((row) => (
+                        <tr key={row.attendance_id} className="hover:bg-slate-50/70">
+                          <td className="px-5 py-3 font-mono text-xs text-slate-700">
+                            {row.attendance_date}
+                          </td>
+                          <td className="px-5 py-3">
+                            <div className="font-semibold text-slate-900">{row.student_name}</div>
+                            <div className="font-mono text-xs text-slate-500">{row.enrollment_no}</div>
+                          </td>
+                          <td className="px-5 py-3">
+                            <span className="font-mono text-xs font-bold text-indigo-700">
+                              {row.course_code}
+                            </span>{' '}
+                            <span className="text-slate-600">{row.course_name}</span>
+                          </td>
+                          <td className="px-5 py-3">
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+                                row.status === 'Present'
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : row.status === 'Late'
+                                  ? 'bg-amber-50 text-amber-700'
+                                  : 'bg-rose-50 text-rose-700'
+                              }`}
+                            >
+                              {row.status}
+                            </span>
+                          </td>
+                          {canMark && (
+                            <td className="px-5 py-3 text-right">
+                              <button
+                                onClick={() => handleDeleteLog(row.attendance_id)}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </td>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )
+            ) : reports.length === 0 ? (
+              <div className="p-10 text-center text-sm text-slate-400">
+                No attendance report records match your filters.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                    <tr>
+                      <th className="px-5 py-3 font-semibold">Student</th>
+                      <th className="px-5 py-3 font-semibold">Department</th>
+                      <th className="px-5 py-3 font-semibold">Sessions</th>
+                      <th className="px-5 py-3 font-semibold">P / L / A</th>
+                      <th className="px-5 py-3 font-semibold">Attendance %</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {reports.map((r) => {
+                      const low = r.total_sessions > 0 && r.attendance_pct < 75;
+                      return (
+                        <tr key={r.student_id} className="hover:bg-slate-50/70">
+                          <td className="px-5 py-3">
+                            <div className="font-semibold text-slate-900">{r.student_name}</div>
+                            <div className="font-mono text-xs text-slate-500">{r.enrollment_no}</div>
+                          </td>
+                          <td className="px-5 py-3 text-slate-600">{r.dept_name || '—'}</td>
+                          <td className="px-5 py-3 tabular-nums">{r.total_sessions}</td>
+                          <td className="px-5 py-3 tabular-nums text-xs text-slate-600">
+                            {r.present_count} / {r.late_count} / {r.absent_count}
+                          </td>
+                          <td className="px-5 py-3">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold tabular-nums ${
+                                low
+                                  ? 'bg-rose-50 text-rose-700'
+                                  : 'bg-emerald-50 text-emerald-700'
+                              }`}
+                            >
+                              {low && <AlertTriangle className="w-3 h-3" />}
+                              {r.attendance_pct}%
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <Pagination
+              pagination={subTab === 'logs' ? logsPagination : reportPagination}
+              onPageChange={subTab === 'logs' ? setLogsPage : setReportPage}
+            />
+          </div>
+        </>
       )}
     </div>
   );

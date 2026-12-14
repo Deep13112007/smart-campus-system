@@ -16,7 +16,7 @@ const SAMPLE_QUERIES = [
   {
     label: '5-Table Master Join',
     sql: `SELECT s.enrollment_no, s.full_name, d.dept_name, c.course_code, c.course_name, e.grade,
-       NVL(ROUND(SUM(CASE WHEN sa.status IN ('Present','Late') THEN 1 ELSE 0 END) * 100 / NULLIF(COUNT(sa.attendance_id), 0), 1), 0) AS attendance_pct
+       COALESCE(ROUND(SUM(CASE WHEN sa.status IN ('Present','Late') THEN 1 ELSE 0 END) * 100.0 / NULLIF(COUNT(sa.attendance_id), 0), 1), 0) AS attendance_pct
 FROM enrollments e
 JOIN students s ON s.student_id = e.student_id
 LEFT JOIN departments d ON d.dept_id = s.dept_id
@@ -26,21 +26,21 @@ GROUP BY s.enrollment_no, s.full_name, d.dept_name, c.course_code, c.course_name
 ORDER BY s.enrollment_no, c.course_code`,
   },
   {
-    label: 'Oracle Window Rank',
+    label: 'PostgreSQL Window Rank',
     sql: `SELECT s.full_name, d.dept_name,
-       COUNT(sa.attendance_id) AS scans,
-       NVL(ROUND(SUM(CASE WHEN sa.status IN ('Present','Late') THEN 1 ELSE 0 END) * 100 / NULLIF(COUNT(sa.attendance_id), 0), 1), 0) AS pct,
-       DENSE_RANK() OVER (ORDER BY NVL(SUM(CASE WHEN sa.status IN ('Present','Late') THEN 1 ELSE 0 END) * 100 / NULLIF(COUNT(sa.attendance_id), 0), 0) DESC) AS attendance_rank
+       COUNT(sa.attendance_id)::int AS scans,
+       COALESCE(ROUND(SUM(CASE WHEN sa.status IN ('Present','Late') THEN 1 ELSE 0 END) * 100.0 / NULLIF(COUNT(sa.attendance_id), 0), 1), 0) AS pct,
+       DENSE_RANK() OVER (ORDER BY COALESCE(SUM(CASE WHEN sa.status IN ('Present','Late') THEN 1 ELSE 0 END) * 100.0 / NULLIF(COUNT(sa.attendance_id), 0), 0) DESC) AS attendance_rank
 FROM students s
 LEFT JOIN departments d ON d.dept_id = s.dept_id
 LEFT JOIN smart_attendance sa ON sa.student_id = s.student_id
 GROUP BY s.full_name, d.dept_name`,
   },
   {
-    label: 'LISTAGG Courses per Student',
+    label: 'STRING_AGG Courses per Student',
     sql: `SELECT s.enrollment_no, s.full_name,
-       LISTAGG(c.course_code, ', ') WITHIN GROUP (ORDER BY c.course_code) AS enrolled_subjects,
-       SUM(c.credits) AS total_credits
+       STRING_AGG(c.course_code, ', ' ORDER BY c.course_code) AS enrolled_subjects,
+       SUM(c.credits)::int AS total_credits
 FROM students s
 JOIN enrollments e ON e.student_id = s.student_id
 JOIN courses c ON c.course_id = e.course_id
@@ -48,10 +48,10 @@ GROUP BY s.enrollment_no, s.full_name
 ORDER BY s.enrollment_no`,
   },
   {
-    label: 'Oracle Dictionary Tables',
-    sql: `SELECT table_name, num_rows, tablespace_name
-FROM user_tables
-WHERE table_name IN ('DEPARTMENTS','STUDENTS','FACULTY','COURSES','ENROLLMENTS','SMART_ATTENDANCE')
+    label: 'PostgreSQL Catalog Tables',
+    sql: `SELECT table_name, table_type
+FROM information_schema.tables
+WHERE table_schema = 'public'
 ORDER BY table_name`,
   },
 ];
